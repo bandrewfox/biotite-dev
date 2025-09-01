@@ -12,7 +12,7 @@ from biotite.sequence.graphics.colorschemes import get_color_scheme
 from biotite.visualize import plot_scaled_text
 
 
-def plot_sequence_logo(axes, profile, scheme=None, **kwargs):
+def plot_sequence_logo(axes, profile, scheme=None, count_gaps=False, **kwargs):
     """
     Create a sequence logo. :footcite:`Schneider1990`
 
@@ -37,6 +37,10 @@ def plot_sequence_logo(axes, profile, scheme=None, **kwargs):
         or a list of *Matplotlib* compatible colors.
         The list length must be at least as long as the
         length of the alphabet used by the `profile`.
+    count_gaps : bool
+        If true, then count gaps in the profile so that positions with
+        gaps get a shorter stack of letters than they would otherwise
+
     **kwargs
         Additional parameters for the :class:`matplotlib.font_manager.FontProperties`
         of the text or the created :class:`matplotlib.patches.PathPatch`.
@@ -61,7 +65,7 @@ def plot_sequence_logo(axes, profile, scheme=None, **kwargs):
     kwargs.pop("color", None)
     kwargs.pop("size", None)
 
-    frequencies, entropies, max_entropy = _get_entropy(profile)
+    frequencies, entropies, max_entropy = _get_entropy(profile, count_gaps=count_gaps)
     stack_heights = max_entropy - entropies
     symbols_heights = stack_heights[:, np.newaxis] * frequencies
     index_order = np.argsort(symbols_heights, axis=1)
@@ -72,6 +76,11 @@ def plot_sequence_logo(axes, profile, scheme=None, **kwargs):
         for j in index_order[i]:
             # Stack the symbols at position on top of the preceding one
             height = symbols_heights[i, j]
+
+            # force all gaps to have zero height
+            if count_gaps and alphabet.decode(j) == "*":
+                height = 0
+
             if height > 0:
                 symbol = alphabet.decode(j)
                 plot_scaled_text(
@@ -90,9 +99,8 @@ def plot_sequence_logo(axes, profile, scheme=None, **kwargs):
     axes.set_ylim(0, max_entropy)
 
 
-def _get_entropy(profile):
-    freq = profile.symbols
-    freq = freq / np.sum(freq, axis=1)[:, np.newaxis]
+def _get_entropy(profile, count_gaps=False):
+    freq = _get_freq(profile, count_gaps=count_gaps)
     # 0 * log2(0) = 0 -> Convert NaN to 0
     no_zeros = freq != 0
     pre_entropies = np.zeros(freq.shape)
@@ -100,3 +108,28 @@ def _get_entropy(profile):
     entropies = -np.sum(pre_entropies, axis=1)
     max_entropy = np.log2(len(profile.alphabet))
     return freq, entropies, max_entropy
+
+
+def _get_freq(profile, count_gaps=False):
+    # make a copy so that we can change it temporarily without
+    # affecting profile.symbols
+    freq = np.copy(profile.symbols)
+
+    if count_gaps:
+        gaps = profile.gaps
+        alphabet = profile.alphabet
+        try:
+            index_star = list(alphabet).index("*")
+        except ValueError:
+            # if there is no '*' letter, then don't track gaps
+            pass
+        finally:
+            if index_star >= 0:
+                # for `i` row in freq, get the number of gaps from gaps[i]
+                # and add it to the freq[i, index_star]
+                for i in range(freq.shape[0]):
+                    freq[i, index_star] += gaps[i]
+
+    freq = freq / np.sum(freq, axis=1)[:, np.newaxis]
+    return freq
+

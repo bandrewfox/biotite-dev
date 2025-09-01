@@ -295,7 +295,7 @@ class SequenceProfile(object):
             gaps[i] = count[-1]
         return SequenceProfile(symbols, gaps, alphabet)
 
-    def to_consensus(self, as_general=False):
+    def to_consensus(self, as_general=False, count_prot_gaps=False):
         """
         Get the consensus sequence for this SequenceProfile object.
 
@@ -306,6 +306,8 @@ class SequenceProfile(object):
             object.
             Otherwise, the consensus sequence object type is chosen
             based on the alphabet of this SequenceProfile object.
+        count_prot_gaps: bool
+            If true, allows gaps in the consensus sequence.
 
         Returns
         -------
@@ -320,7 +322,7 @@ class SequenceProfile(object):
         elif self.alphabet == _NUC_RNA_ALPH:
             return NucleotideSequence(self._rna_to_consensus())
         elif self.alphabet == _PROT_ALPH:
-            return self._prot_to_consensus()
+            return self._prot_to_consensus(count_gaps=count_prot_gaps)
         return self._general_to_consensus()
 
     def _dna_to_consensus(self):
@@ -371,14 +373,36 @@ class SequenceProfile(object):
             consensus += _codes_to_iupac(self.symbols[i, :], codes, maxes[i], i)
         return consensus
 
-    def _prot_to_consensus(self):
+    def _prot_to_consensus(self, count_gaps=False):
         """
         In case there is more than one symbol with the same maximal
         occurrences, the alphabetically sorted first symbol will be
         taken for the consensus sequence.
+        If count_gaps is True, then if gaps are the most frequent in a position,
+            use symbol code 23 ('*') in consensus, otherwise use the most 
+            frequent non-gap symbol.
         """
         consensus = ProteinSequence()
-        consensus.code = np.argmax(self.symbols, axis=1)
+
+        if count_gaps:
+            # Find the most frequent symbol or gap at each position
+            consensus_code = np.empty(len(self.symbols), dtype=int)
+            for i in range(len(self.symbols)):
+                max_symbol_count = np.max(self.symbols[i])
+                if self.gaps[i] >= max_symbol_count:
+                    # Gap is most frequent
+                    consensus_code[i] = 23  # use 'X' when gap
+                else:
+                    # Most frequent amino acid
+                    consensus_code[i] = np.argmax(self.symbols[i])
+            consensus.code = consensus_code
+
+        else:
+            # default/legacy mode: find the most frequent symbol at 
+            # each position, ignoring the number of gaps
+            consensus.code = np.argmax(self.symbols, axis=1)
+
+        # if the sum of all symbols at a position is zero, use 'X'
         consensus.code = np.where(
             np.sum(self.symbols, axis=1) == 0, 23, consensus.code
         )  # _PROT_ALPH[23] = 'X'

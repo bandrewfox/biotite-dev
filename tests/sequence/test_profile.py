@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 import biotite.sequence as seq
 import biotite.sequence.align as align
+import biotite.sequence.graphics as graphics
 
 
 def test_from_alignment():
@@ -100,6 +101,80 @@ def test_to_consensus_prot():
         == profile.to_consensus()
     )
 
+
+def test_prot_profile_with_gaps():
+    # 10 short seqs - the K pos in the first seq will end up with 9 of 10 gaps
+    # the P near the end is missing in 4 of the 10 sequences, so the consensus
+    #     will have the P, but the seq logo would have a mix of P and gap at
+    #     that position so we can see how the height changes with the
+    #     count_gaps param
+    # E.g. can paste into: https://weblogo.berkeley.edu/logo.cgi
+    seqs_str = """
+MVHATSPKLDRPGRI
+MAHASAP-LDRPGRI
+MVHAESA-LDRPGRI
+MAHATSA-LDRPGRI
+MVHVSAP-LDRPGRI
+MAHISAP-LDRPGRI
+MVHLESA-LDR-GRI
+MAHIDSP-LDR-GRI
+MAHASAP-LDR-GRI
+MVHATAP-LDR-GRI
+""".strip()
+    # remove the gaps before saving as sequences (I keep them above for clarity
+    # to devs and so we can paste into WebLogo to see how the logo "should" look)
+
+    sequences = [seq.ProteinSequence(a.replace("-", "")) for a in seqs_str.splitlines()]
+    matrix = align.SubstitutionMatrix.std_protein_matrix()
+    msa, _, _, _ = align.align_multiple(sequences, matrix=matrix)
+
+    # confirm the gapped alignment puts the gap where we expected
+    assert msa.get_gapped_sequences()[0] == "MVHATSPKLDRPGRI"
+    assert msa.get_gapped_sequences()[1] == "MAHASAP-LDRPGRI"
+    assert msa.get_gapped_sequences()[9] == "MVHATAP-LDR-GRI"
+
+    # make the profile and calculate the consensus (it should have a * char
+    # in the K position since only 1 of 10 seqs has a K, the rest are gaps)
+    profile = seq.SequenceProfile.from_alignment(msa)
+    assert "MAHASAP*LDRPGRI" == str(profile.to_consensus(count_prot_gaps=True))
+
+    freq_orig = graphics.logo._get_freq(profile)
+    assert freq_orig[7][23] == 0.0
+
+    # the 8th position should have a frequency of 0.9 for index 23 (* == gap)
+    # the 12th position should have a frequency of 0.4 for index 23
+    freq_gaps = graphics.logo._get_freq(profile, count_gaps=True)
+    assert freq_gaps[7][23] == 0.9
+    assert freq_gaps[11][23] == 0.4
+
+    # not sure how to test if plots look right, so change this to True 
+    # when you are actively adjusting the code
+    if True:
+        import matplotlib.pyplot as plt
+        fig, axes = plt.subplots(nrows=3, ncols=1, figsize=(8.0, 6.0))
+
+        # default logo
+        ax = axes[0]
+        graphics.plot_sequence_logo(ax, profile)
+        ax.set_title("default mode, standard colors")
+
+        # change letter 23: #FFFFFF value to #222222 so we can see if gaps are in the logo
+        scheme = graphics.logo.get_color_scheme("flower", profile.alphabet)
+        scheme[23] = "#222222"
+
+        ax = axes[1]
+        graphics.plot_sequence_logo(ax, profile, scheme=scheme, count_gaps=True, family="monospace")
+        ax.set_title("count_gaps=True, modified colors, family=monospace (better I)")
+
+        ax = axes[2]
+        # showing that we can't simply add *'s to the profile.symbols they could
+        # end up showing floating letters
+        profile.symbols = freq_gaps * len(sequences)
+        graphics.plot_sequence_logo(ax, profile, scheme=scheme)
+        ax.set_title("added * to profile.symbols for gaps, modified colors")
+
+        fig.tight_layout()
+        plt.show()
 
 def test_new_position_matrices():
     seqs = [

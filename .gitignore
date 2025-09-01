@@ -65,3 +65,7 @@ biotite.egg-info
 
 # Ignore temp files created via Jupyter
 **/.ipynb_checkpoints/
+
+.venv/
+__pycache__
+.devcontainer/
